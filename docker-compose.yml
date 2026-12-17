@@ -32,7 +32,7 @@ services:
     command: python -m app.worker
   receiver:  # fake customer server
     build: .
-    environment: {FAIL_RATE: "0"}
+    environment: {FAIL_RATE: "${FAIL_RATE:-0}"}
     command: python -m app.demo_receiver
   prometheus:
     image: prom/prometheus:v3.1.0
