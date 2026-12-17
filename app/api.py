@@ -1,0 +1,76 @@
+from contextlib import asynccontextmanager
+from uuid import UUID
+
+from fastapi import FastAPI, HTTPException, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from psycopg.errors import ForeignKeyViolation
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, HttpUrl
+
+from app import db, metrics
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    db.init()
+    yield
+    db.pool.close()
+
+
+app = FastAPI(title="HookRelay", lifespan=lifespan)
+
+
+class EndpointIn(BaseModel):
+    url: HttpUrl
+    secret: str
+
+
+class EventIn(BaseModel):
+    endpoint_id: UUID
+    type: str
+    payload: dict
+
+
+@app.post("/v1/endpoints", status_code=201)
+def create_endpoint(body: EndpointIn):
+    with db.pool.connection() as conn:
+        return conn.execute("INSERT INTO endpoints (url, secret) VALUES (%s, %s) RETURNING id, url",
+                            (str(body.url), body.secret)).fetchone()
+
+
+@app.post("/v1/events", status_code=202)
+def create_event(body: EventIn):
+    try:
+        # One transaction: the event and its outbox row are both saved, or neither is.
+        with db.pool.connection() as conn:
+            event = conn.execute(
+                "INSERT INTO events (endpoint_id, type, payload) VALUES (%s, %s, %s) RETURNING id, status",
+                (body.endpoint_id, body.type, Jsonb(body.payload))).fetchone()
+            conn.execute("INSERT INTO outbox (event_id) VALUES (%s)", (event["id"],))
+    except ForeignKeyViolation:
+        raise HTTPException(404, "endpoint not found")
+    metrics.EVENTS_ACCEPTED.inc()
+    return event
+
+
+@app.get("/v1/events/{event_id}")
+def get_event(event_id: UUID):
+    with db.pool.connection() as conn:
+        event = conn.execute("SELECT id, type, status, created_at FROM events WHERE id = %s",
+                             (event_id,)).fetchone()
+        if event is None:
+            raise HTTPException(404, "event not found")
+        event["attempts"] = conn.execute(
+            "SELECT status_code, error, created_at FROM attempts WHERE event_id = %s ORDER BY id",
+            (event_id,)).fetchall()
+        return event
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
+
+
+@app.get("/metrics")
+def prometheus_metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)

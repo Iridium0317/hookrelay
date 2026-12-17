@@ -1,0 +1,40 @@
+x-app: &app
+  build: .
+  environment:
+    DATABASE_URL: postgresql://postgres:postgres@postgres:5432/hookrelay
+    SQS_ENDPOINT_URL: http://sqs:5000
+    AWS_ACCESS_KEY_ID: test
+    AWS_SECRET_ACCESS_KEY: test
+  depends_on:
+    postgres: {condition: service_healthy}
+    sqs: {condition: service_started}
+  restart: on-failure
+
+services:
+  postgres:
+    image: postgres:16
+    environment: {POSTGRES_PASSWORD: postgres, POSTGRES_DB: hookrelay}
+    ports: ["5432:5432"]
+    healthcheck:
+      test: pg_isready -U postgres -d hookrelay
+      interval: 2s
+      retries: 20
+  sqs:  # local SQS emulator
+    image: motoserver/moto:5.0.28
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+  relay:
+    <<: *app
+    command: python -m app.relay
+  worker:
+    <<: *app
+    command: python -m app.worker
+  receiver:  # fake customer server
+    build: .
+    environment: {FAIL_RATE: "0"}
+    command: python -m app.demo_receiver
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    volumes: ["./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
