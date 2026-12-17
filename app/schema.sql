@@ -28,3 +28,10 @@ CREATE TABLE IF NOT EXISTS outbox (
     id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     event_id UUID NOT NULL REFERENCES events(id)
 );
+
+-- M2: an optional Idempotency-Key makes repeated requests create one event.
+-- The unique index, not application code, is what stops two concurrent requests.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS idempotency_key TEXT;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS request_hash TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS events_idempotency_key
+    ON events (endpoint_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
