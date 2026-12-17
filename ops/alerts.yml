@@ -1,0 +1,17 @@
+groups:
+  - name: hookrelay
+    rules:
+      - alert: HighDeliveryFailureRate
+        expr: sum(rate(hookrelay_deliveries_total{result="failure"}[1m])) / sum(rate(hookrelay_deliveries_total[1m])) > 0.10
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "More than 10% of delivery attempts failed for 5 minutes"
+          description: "Failure ratio is {{ $value | humanizePercentage }}. Check the customer endpoint or the worker logs."
+      - alert: DeliveryBacklog
+        expr: hookrelay_oldest_pending_event_age_seconds > 120
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "The oldest undelivered event has waited more than 2 minutes"
+          description: "Oldest pending event is {{ $value | humanizeDuration }} old. Workers are behind or deliveries keep failing."

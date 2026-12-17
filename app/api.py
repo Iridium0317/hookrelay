@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from uuid import UUID
 
 from fastapi import FastAPI, Header, HTTPException, Response
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, generate_latest
 from psycopg.errors import ForeignKeyViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, HttpUrl
@@ -15,7 +15,10 @@ from app import db, metrics
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     db.init()
+    collector = metrics.OldestPendingEvent()
+    REGISTRY.register(collector)
     yield
+    REGISTRY.unregister(collector)
     db.pool.close()
 
 
