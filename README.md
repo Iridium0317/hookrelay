@@ -133,9 +133,28 @@ After: 1 worker 30.5, 31.9, 31.5; 2 workers 41.9, 39.9, 41.0; 4 workers 41.5, 42
 **Change (one):** `app/worker.py` now handles each received batch (up to 10 messages) with a thread pool
 (`WORKER_CONCURRENCY`, default 10). One worker went from 12.3 to 31.3 events/s (2.5x).
 
-**What I did not find out:** after the change, 2 and 4 workers are both about 41 events/s, so adding workers stopped
-helping and something else limits throughput at that level. I did not measure what it is (the SQS emulator, Postgres,
-the single-process demo receiver and the Docker VM are all candidates). It would be the next thing to look at.
+### Why 4 workers were no faster than 2
+
+The limit is the SQS emulator (moto), not HookRelay.
+
+1. While 4 workers drained the queue, the `sqs` container sat at about 100% of one CPU. The workers, the receiver and
+   Postgres were each below 10%.
+2. In moto, `receive_message` takes time proportional to the queue length (it scans the queue; moto is one
+   single-threaded Python process). One call for 10 messages: 41 ms with 100 messages in the queue, 255 ms with 500,
+   392 ms with 1,200, 1,017 ms with 3,000. `delete_message` stays at about 3 ms.
+3. Every worker's requests wait in line at that one process, so more workers do not help. With 4 workers the speed
+   depends on how big the backlog is:
+
+| Backlog at start | 4 workers, events/s (mean of 2 runs) |
+|---|---|
+| 100 | 118.0 |
+| 300 | 70.6 |
+| 1,200 | 42.3 |
+| 3,000 | 16.6 |
+
+So the "about 41 events/s" above is a limit of this test setup with a 1,200-event backlog, not of the service. Real
+AWS SQS does not slow down like this, so I would not quote it as the capacity of HookRelay. I did not re-run the
+benchmark against real SQS.
 
 ## Known limits
 
