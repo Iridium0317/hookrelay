@@ -42,7 +42,7 @@ pytest
 - [x] M2 Idempotency keys (`pytest -m m2`)
 - [x] M3 Grafana dashboard and alerts
 - [x] M4 Kubernetes on kind
-- [ ] M5 Load test results
+- [x] M5 Load test results
 
 ## Monitoring (M3)
 
@@ -93,6 +93,49 @@ The killed worker's log shows `signal 15 received, finishing the current message
 `worker stopped cleanly`. Without graceful shutdown a killed worker would still lose nothing (the message
 reappears after the 60 s visibility timeout), but that event would wait a minute and might be sent twice.
 I did not measure that case.
+
+## Load test (M5)
+
+**Machine:** MacBook, Apple M2, 8 cores, macOS 27.0.1. Docker Desktop VM: 8 CPUs, 8 GB. Everything (k6, API, Postgres,
+SQS emulator, workers, receiver) runs on this one machine, so the numbers are relative, not production capacity.
+A separate local kind cluster was also running (about 45% of one core of background noise).
+
+### API (k6)
+```bash
+DELAY_SECONDS=0.05 docker compose up -d --build postgres sqs api relay receiver   # no worker: API only
+k6 run -e VUS=50 -e DURATION=30s scripts/api_load.js
+```
+50 virtual users, 30 s, `POST /v1/events`, 3 runs, every response was 202 (0 failed checks). One uvicorn process.
+
+| Run | requests/s | p95 | avg |
+|---|---|---|---|
+| 1 (cold) | 756 | 131.8 ms | 65.8 ms |
+| 2 | 919 | 97.6 ms | 54.2 ms |
+| 3 | 985 | 88.7 ms | 50.6 ms |
+
+### Delivery speed by worker count
+```bash
+python scripts/drain_bench.py 1200 3      # 1200 events, 3 repeats each for 1, 2, 4 workers
+```
+The receiver waits 50 ms per request (`DELAY_SECONDS=0.05`) like a real customer server. Events are queued with no worker
+running, then W workers start; events/s = 1200 / (last delivery - first delivery). Mean of 3 runs.
+
+| Workers | Before (1 message at a time) | After (10 at a time) |
+|---|---|---|
+| 1 | 12.3 events/s | 31.3 events/s |
+| 2 | 20.2 events/s | 40.9 events/s |
+| 4 | 26.8 events/s | 40.9 events/s |
+
+Single runs (events/s). Before: 1 worker 12.2, 12.3, 12.2; 2 workers 20.6, 21.3, 18.7; 4 workers 27.6, 27.3, 25.4.
+After: 1 worker 30.5, 31.9, 31.5; 2 workers 41.9, 39.9, 41.0; 4 workers 41.5, 42.7, 38.4.
+
+**Bottleneck:** a worker handled one message at a time, and most of each message's ~80 ms was waiting for the receiver.
+**Change (one):** `app/worker.py` now handles each received batch (up to 10 messages) with a thread pool
+(`WORKER_CONCURRENCY`, default 10). One worker went from 12.3 to 31.3 events/s (2.5x).
+
+**What I did not find out:** after the change, 2 and 4 workers are both about 41 events/s, so adding workers stopped
+helping and something else limits throughput at that level. I did not measure what it is (the SQS emulator, Postgres,
+the single-process demo receiver and the Docker VM are all candidates). It would be the next thing to look at.
 
 ## Known limits
 
