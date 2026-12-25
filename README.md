@@ -44,7 +44,7 @@ pytest
 
 - [x] Save, queue, deliver, sign
 - [x] M1 Retries with backoff and a dead state (`pytest -m m1`)
-- [ ] M2 Idempotency keys (`pytest -m m2`)
+- [x] M2 Idempotency keys (`pytest -m m2`)
 - [ ] M3 Grafana dashboard and alerts
 - [ ] M4 Kubernetes on kind
 - [ ] M5 Load test results
