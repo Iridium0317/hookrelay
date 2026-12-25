@@ -1,5 +1,10 @@
 # HookRelay
 
+> **About this repo:** this project started from a provided template (the API, the outbox and relay, a basic worker, the
+> demo receiver, and a first set of tests). The outbox and relay come from that template. My work is milestones M1-M5,
+> one pull request each: retries with backoff (M1), idempotency keys (M2), monitoring and alerts (M3), Kubernetes and
+> graceful shutdown (M4), and load tests with a concurrency change in the worker (M5).
+
 A webhook delivery service: it accepts events over HTTP, saves them, and POSTs them to the customer's URL.
 
 ```
