@@ -5,7 +5,7 @@ import logging
 import httpx
 from prometheus_client import start_http_server
 
-from app import config, db, metrics
+from app import config, db, metrics, retry
 from app.queue import Queue
 from app.signing import sign
 
@@ -38,14 +38,25 @@ def process(client: httpx.Client, queue: Queue, message: dict) -> None:
     ok = status_code is not None and 200 <= status_code < 300
     metrics.DELIVERIES.labels("success" if ok else "failure").inc()
 
-    # TODO(M1): one failure ends the event here. Add retries and a dead state.
     with db.pool.connection() as conn:
         conn.execute("INSERT INTO attempts (event_id, status_code, error) VALUES (%s, %s, %s)",
                      (event_id, status_code, error))
-        conn.execute("UPDATE events SET status = %s WHERE id = %s",
-                     ("delivered" if ok else "failed", event_id))
-    queue.delete(message)
-    log.info("event=%s status_code=%s error=%s", event_id, status_code, error)
+        attempts = conn.execute("SELECT count(*) AS n FROM attempts WHERE event_id = %s",
+                                (event_id,)).fetchone()["n"]
+        if ok:
+            status = "delivered"
+        elif retry.should_retry(status_code) and attempts < retry.MAX_ATTEMPTS:
+            status = "pending"
+        else:
+            status = "dead"
+        conn.execute("UPDATE events SET status = %s WHERE id = %s", (status, event_id))
+
+    if status == "pending":
+        # Keep the message; SQS shows it again after the backoff. The worker never sleeps.
+        queue.delay(message, retry.backoff_seconds(attempts))
+    else:
+        queue.delete(message)
+    log.info("event=%s status_code=%s error=%s -> %s (attempt %d)", event_id, status_code, error, status, attempts)
 
 
 def main() -> None:

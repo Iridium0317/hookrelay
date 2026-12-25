@@ -20,3 +20,8 @@ class Queue:
 
     def delete(self, message: dict) -> None:
         self.sqs.delete_message(QueueUrl=self.url, ReceiptHandle=message["ReceiptHandle"])
+
+    def delay(self, message: dict, seconds: float) -> None:
+        """Hide the message for `seconds`; SQS shows it again after that."""
+        self.sqs.change_message_visibility(QueueUrl=self.url, ReceiptHandle=message["ReceiptHandle"],
+                                           VisibilityTimeout=int(seconds))

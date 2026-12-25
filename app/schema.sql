@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS events (
     endpoint_id UUID NOT NULL REFERENCES endpoints(id),
     type        TEXT NOT NULL,
     payload     JSONB NOT NULL,
-    status      TEXT NOT NULL DEFAULT 'pending',   -- pending | delivered | failed
+    status      TEXT NOT NULL DEFAULT 'pending',   -- pending | delivered | dead
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

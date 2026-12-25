@@ -43,7 +43,7 @@ pytest
 ## Status
 
 - [x] Save, queue, deliver, sign
-- [ ] M1 Retries with backoff and a dead state (`pytest -m m1`)
+- [x] M1 Retries with backoff and a dead state (`pytest -m m1`)
 - [ ] M2 Idempotency keys (`pytest -m m2`)
 - [ ] M3 Grafana dashboard and alerts
 - [ ] M4 Kubernetes on kind
@@ -51,6 +51,5 @@ pytest
 
 ## Known limits
 
-- A failed delivery is not retried yet (M1).
 - There is no authentication, and the service will call any URL it is given, including internal ones. Do not expose it publicly.
 - Secrets are stored in plain text.
