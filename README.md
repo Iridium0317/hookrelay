@@ -45,9 +45,29 @@ pytest
 - [x] Save, queue, deliver, sign
 - [x] M1 Retries with backoff and a dead state (`pytest -m m1`)
 - [x] M2 Idempotency keys (`pytest -m m2`)
-- [ ] M3 Grafana dashboard and alerts
+- [x] M3 Grafana dashboard and alerts
 - [ ] M4 Kubernetes on kind
 - [ ] M5 Load test results
+
+## Monitoring (M3)
+
+`docker compose up` also starts Grafana (http://localhost:3000, dashboard "HookRelay") and Prometheus with two alerts (`ops/alerts.yml`):
+
+| Alert | Fires when |
+|---|---|
+| `HighDeliveryFailureRate` | more than 10% of delivery attempts fail, for 5 minutes |
+| `DeliveryBacklog` | the oldest undelivered event has waited more than 2 minutes, for 2 minutes |
+
+`hookrelay_oldest_pending_event_age_seconds` is computed from the database at scrape time. It is the backlog signal:
+a queue can look short while one event has been stuck for an hour.
+
+**Alert test:** `FAIL_RATE=0.5 docker compose up -d receiver`, then send about 4 events/s for 9 minutes
+(`curl` in a loop). With 50% of calls failing, `HighDeliveryFailureRate` went from pending to firing after 5 minutes.
+
+![HighDeliveryFailureRate firing](docs/alert-firing.png)
+![Grafana dashboard during the test](docs/grafana-dashboard.png)
+
+Set `FAIL_RATE` back with `docker compose up -d receiver` (default 0).
 
 ## Known limits
 
