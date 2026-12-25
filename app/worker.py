@@ -2,6 +2,7 @@
 import json
 import logging
 import signal
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 from prometheus_client import start_http_server
@@ -79,16 +80,21 @@ def main() -> None:
     queue = Queue()
     start_http_server(9101)
     with httpx.Client(timeout=config.DELIVERY_TIMEOUT_SECONDS) as client:
-        while not stopping:
-            for message in queue.receive():
+        with ThreadPoolExecutor(config.WORKER_CONCURRENCY) as pool:
+            def handle(message: dict) -> None:
                 if stopping:
                     queue.delay(message, 0)  # not started: let another worker take it right away
-                    continue
+                    return
                 try:
                     process(client, queue, message)
                 except Exception:
                     # Not deleted, so SQS shows the message again after its visibility timeout.
                     log.exception("could not process message")
+
+            while not stopping:
+                # Waiting for the receiver is most of the time, so handle one received batch concurrently.
+                # Leaving the loop waits for in-flight messages (graceful shutdown).
+                list(pool.map(handle, queue.receive()))
     log.info("worker stopped cleanly")
 
 
