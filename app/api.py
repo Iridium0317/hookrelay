@@ -95,6 +95,16 @@ def healthz():
     return {"ok": True}
 
 
+@app.get("/readyz")
+def readyz():
+    try:
+        with db.pool.connection() as conn:
+            conn.execute("SELECT 1")
+    except Exception:
+        raise HTTPException(503, "database unreachable")
+    return {"ok": True}
+
+
 @app.get("/metrics")
 def prometheus_metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)

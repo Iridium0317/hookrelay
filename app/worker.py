@@ -1,6 +1,7 @@
 """Takes event ids from the queue and POSTs the events to their receivers."""
 import json
 import logging
+import signal
 
 import httpx
 from prometheus_client import start_http_server
@@ -59,20 +60,36 @@ def process(client: httpx.Client, queue: Queue, message: dict) -> None:
     log.info("event=%s status_code=%s error=%s -> %s (attempt %d)", event_id, status_code, error, status, attempts)
 
 
+stopping = False
+
+
+def request_stop(signum, _frame) -> None:
+    """SIGTERM (what Kubernetes sends on `kubectl delete pod`): finish the current message, then exit."""
+    global stopping
+    stopping = True
+    log.info("signal %s received, finishing the current message and exiting", signum)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
     db.init()
     queue = Queue()
     start_http_server(9101)
     with httpx.Client(timeout=config.DELIVERY_TIMEOUT_SECONDS) as client:
-        while True:
+        while not stopping:
             for message in queue.receive():
+                if stopping:
+                    queue.delay(message, 0)  # not started: let another worker take it right away
+                    continue
                 try:
                     process(client, queue, message)
                 except Exception:
                     # Not deleted, so SQS shows the message again after its visibility timeout.
                     log.exception("could not process message")
+    log.info("worker stopped cleanly")
 
 
 if __name__ == "__main__":

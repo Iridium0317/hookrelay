@@ -46,7 +46,7 @@ pytest
 - [x] M1 Retries with backoff and a dead state (`pytest -m m1`)
 - [x] M2 Idempotency keys (`pytest -m m2`)
 - [x] M3 Grafana dashboard and alerts
-- [ ] M4 Kubernetes on kind
+- [x] M4 Kubernetes on kind
 - [ ] M5 Load test results
 
 ## Monitoring (M3)
@@ -68,6 +68,36 @@ a queue can look short while one event has been stuck for an hour.
 ![Grafana dashboard during the test](docs/grafana-dashboard.png)
 
 Set `FAIL_RATE` back with `docker compose up -d receiver` (default 0).
+
+## Kubernetes on kind (M4)
+
+```bash
+kind create cluster --name hookrelay --config k8s/kind-config.yaml
+docker build -t hookrelay:dev . && kind load docker-image hookrelay:dev --name hookrelay
+kubectl --context kind-hookrelay apply -f k8s/hookrelay.yaml
+```
+
+`k8s/hookrelay.yaml` has Deployments for postgres, sqs (moto), receiver, api, relay and worker (2 replicas),
+Services, a Secret (database URL, credentials) and a ConfigMap. The API has a liveness probe (`/healthz`, the process
+is up) and a readiness probe (`/readyz`, the database answers). The worker probes its metrics port.
+Postgres uses `emptyDir`, so data is lost if its pod restarts: demo only.
+
+**Graceful shutdown:** the worker handles SIGTERM. It finishes the message in hand, returns messages it has
+received but not started to the queue (visibility 0) and exits. `terminationGracePeriodSeconds` is 30.
+
+**Experiment** (`scripts/kill_worker_test.py`, receiver delay 50 ms, 2 workers): send 1,000 events; when about 30%
+are delivered, `kubectl delete pod` one worker.
+
+| Run | Delivered before kill | Final delivered | Attempts | Events with >1 attempt |
+|---|---|---|---|---|
+| 1 | 300 | **1000 / 1000** | 1000 | 0 |
+| 2 | 303 | **1000 / 1000** | 1000 | 0 |
+| 3 | 302 | **1000 / 1000** | 1000 | 0 |
+
+The killed worker's log shows `signal 15 received, finishing the current message and exiting`, then
+`worker stopped cleanly`. Without graceful shutdown a killed worker would still lose nothing (the message
+reappears after the 60 s visibility timeout), but that event would wait a minute and might be sent twice.
+I did not measure that case.
 
 ## Known limits
 
